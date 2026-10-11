@@ -227,7 +227,7 @@ body.compact #tray-slot,body.compact #done-slot{grid-template-columns:repeat(aut
   <section class="kpis">
     <div class="kpi"><div class="v" id="k-total">0</div><div class="l" id="k-total-l">agents</div></div>
     <div class="kpi"><div class="v" id="k-awake">0</div><div class="l" id="k-awake-l">working now</div></div>
-    <div class="kpi"><div class="v" id="k-waiting">0</div><div class="l">waiting for your review · held in storage, no CPU or RAM</div></div>
+    <div class="kpi"><div class="v" id="k-waiting">0</div><div class="l" id="k-waiting-l">waiting · held in storage, no CPU or RAM</div></div>
     <div class="kpi"><div class="v" id="k-done">0</div><div class="l">tasks completed</div></div>
   </section>
 
@@ -252,7 +252,7 @@ body.compact #tray-slot,body.compact #done-slot{grid-template-columns:repeat(aut
         <button id="b-approve" class="primary">Approve all waiting</button>
         <button id="b-clear" class="ghost">Clear finished</button>
       </div>
-      <p class="hint"><span class="admission"><b>One agent per task.</b> Each is a Claude Code session on its own copy of the repo, sized by role (coder / test writer 1 GiB · docs writer 768 MiB). Substrate starts agents only where they fit; the rest wait. Each agent shows its diff, gets a read-only AI review, then waits for yours, suspended to storage with no CPU or RAM. Approve it and it finishes (and pushes its branch if enabled). Results appear at the bottom of the page.</span></p>
+      <p class="hint"><span class="admission"><b>One agent per task.</b> Each is a Claude Code session on its own copy of the repo, sized by role (coder / test writer 1 GiB · docs writer 768 MiB). Substrate starts agents only where they fit; the rest wait. Each agent shows its diff, gets a read-only AI review, then waits for yours, suspended to storage with no CPU or RAM. Approve it and it finishes (and pushes its branch if enabled). Other long waits are handled the same way: test writers wait for CI, docs writers wait for a coder's change, and coders told to back off by the model API sleep through it; each wakes on its own when that happens. Results appear at the bottom of the page.</span></p>
     </div>
     <div class="panel">
       <h2>Utilization</h2>
@@ -530,7 +530,16 @@ function makeCard(a) {
 }
 
 const fmt = ms => { const s = Math.floor((ms || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-const PENDING_LABEL = { pause: 'PAUSING', suspend: 'SUSPENDING', resume: 'RESUMING', dismiss: 'REMOVING', start: 'STARTING', archive: 'CLEANING UP', approve: 'APPROVED' };
+const PENDING_LABEL = { pause: 'PAUSING', suspend: 'SUSPENDING', resume: 'RESUMING', dismiss: 'REMOVING', start: 'STARTING', archive: 'CLEANING UP', approve: 'APPROVED', wake: 'WAKING' };
+
+// What a sleeping agent is waiting for, or null if it is not waiting on anything.
+const WAIT_BADGE = { ci: 'WAITING FOR CI', ratelimit: 'RATE-LIMITED', agent: 'WAITING FOR AGENT' };
+function waitKind(a) {
+  if (a.done || a.failed) return null;
+  if (a.reviewing && !a.approved) return 'review';
+  return a.waitFor && !a.waitFor.released ? a.waitFor.kind : null;
+}
+const asleepWaiting = a => waitKind(a) && a.state !== 'RUNNING';
 
 function view(a) {
   const pending = a.pending || optimistic[a.name] || null;
@@ -540,12 +549,14 @@ function view(a) {
   else if (a.phase === 'failed' || a.failed) label = 'FAILED';
   else if (a.done) label = 'DONE';
   else if (a.reviewing && !a.approved && a.state !== 'RUNNING') label = 'WAITING FOR REVIEW';
+  else if (asleepWaiting(a)) label = WAIT_BADGE[waitKind(a)];
+  else if (a.waitFor && a.waitFor.released && a.state !== 'RUNNING') label = 'WAKING';
   else if (a.approved) label = 'APPROVED';
   else if (a.phase === 'queued') label = 'QUEUED';
   if (label === 'FAILED') tone = 'err';
   else if (/PAUS/.test(label)) tone = 'pause';
-  else if (/SUSPEND|QUEUED|REVIEW/.test(label)) tone = 'susp';
-  else if (label === 'APPROVED') tone = 'resume';
+  else if (/SUSPEND|QUEUED|REVIEW|WAITING|RATE/.test(label)) tone = 'susp';
+  else if (label === 'APPROVED' || label === 'WAKING') tone = 'resume';
   else if (/RESUM|STARTING|REMOV/.test(label)) tone = 'resume';
   return { pending, label, tone };
 }
@@ -585,6 +596,7 @@ function updateCard(a) {
   else if (a.phase === 'queued') label.textContent = 'waiting for a turn';
   else if (a.reviewing && !a.approved && a.state === 'RUNNING') label.textContent = `step ${a.steps.length - 1}/${a.steps.length}: finishing up`;
   else if (a.reviewing && !a.approved) label.textContent = `diff ready · waiting for your review ${fmt(Date.now() - a.reviewSince * 1000)}`;
+  else if (asleepWaiting(a)) label.textContent = `asleep · ${a.waitFor.label} ${fmt(Date.now() - a.waitFor.since * 1000)}`;
   else label.textContent = `step ${Math.min(a.step + 1, a.steps.length)}/${a.steps.length}: ${a.steps[Math.min(a.step, a.steps.length - 1)]}`;
   const act = el.querySelector('.activity');
   act.textContent = working && a.activity !== a.steps[a.step] ? (a.activity || '') : '';
@@ -757,7 +769,11 @@ function renderStats() {
   renderBooked();
   const queued = list.filter(a => !fin(a) && a.phase === 'queued').length;
   $('k-awake-l').textContent = `working now${queued ? ` · ${queued} queued` : ''}`;
-  $('k-waiting').textContent = list.filter(a => !fin(a) && a.reviewing && !a.approved && a.state !== 'RUNNING').length;
+  const asleep = list.filter(a => !fin(a) && asleepWaiting(a));
+  $('k-waiting').textContent = asleep.length;
+  const WAIT_WORD = { review: 'for review', ci: 'for CI', ratelimit: 'on a rate limit', agent: 'for another agent' };
+  const byWait = Object.keys(WAIT_WORD).map(k => [asleep.filter(a => waitKind(a) === k).length, WAIT_WORD[k]]).filter(([n]) => n);
+  $('k-waiting-l').textContent = `waiting${byWait.length ? ' · ' + byWait.map(([n, w]) => `${n} ${w}`).join(' · ') : ''} · in storage, no CPU or RAM`;
   $('k-done').textContent = list.filter(a => a.done).length;
   renderUsage(list);
 }
@@ -769,7 +785,7 @@ let resultsKey = '';
 function renderResults() {
   const list = current.agents.filter(a => a.batch && (a.done || a.failed || a.phase === 'failed'));
   const repo = current.repoUrl;
-  const key = JSON.stringify(list.map(a => [a.name, a.done, a.failed, a.verdict, a.pushed, (a.diff || []).length])) + [...openDiffs].join();
+  const key = JSON.stringify(list.map(a => [a.name, a.done, a.failed, a.verdict, a.pushed, (a.diff || []).length, (a.waits || []).length])) + [...openDiffs].join();
   if (key === resultsKey) return;
   resultsKey = key;
   const done = list.filter(a => a.done).length, failed = list.length - done;
@@ -780,12 +796,12 @@ function renderResults() {
     : '';
   const box = $('results');
   if (!list.length) { box.innerHTML = '<p class="empty">Results appear here as agents finish: what each one changed, the AI review, and a link to its branch.</p>'; return; }
-  box.innerHTML = '<table class="rtable"><thead><tr><th>Agent</th><th>Task</th><th>Outcome</th><th>AI review</th><th>Ran on</th><th></th></tr></thead><tbody></tbody></table>';
+  box.innerHTML = '<table class="rtable"><thead><tr><th>Agent</th><th>Task</th><th>Outcome</th><th>AI review</th><th>Ran on</th><th>Asleep while waiting</th><th></th></tr></thead><tbody></tbody></table>';
   const tbody = box.querySelector('tbody');
   const ROLE_LABEL = { coder: 'CODER', tester: 'TESTS', docs: 'DOCS', sim: 'SIM' };
   for (const a of list) {
     const tr = document.createElement('tr');
-    tr.innerHTML = `<td><div class="mono"></div><span class="kind"></span></td><td class="task"></td><td class="out"></td><td class="ver"></td><td class="mono where"></td><td class="links"></td>`;
+    tr.innerHTML = `<td><div class="mono"></div><span class="kind"></span></td><td class="task"></td><td class="out"></td><td class="ver"></td><td class="mono where"></td><td class="slept"></td><td class="links"></td>`;
     tr.querySelector('.mono').textContent = a.name;
     const kind = tr.querySelector('.kind');
     kind.textContent = a.kind === 'sim' && a.role !== 'sim' ? `${ROLE_LABEL[a.role]} · SIM` : (ROLE_LABEL[a.role] || 'SIM');
@@ -799,6 +815,10 @@ function renderResults() {
     if (a.verdict) ver.className = `ver ${/^approve/i.test(a.verdict) ? 'ok' : 'warn'}`;
     const nodesRun = [...new Set((a.history || []).map(h => h.node))];
     tr.querySelector('.where').textContent = nodesRun.join(' → ') || '–';
+    const waits = (a.waits || []).filter(w => w.asleep);
+    tr.querySelector('.slept').textContent = waits.length
+      ? waits.map(w => `${w.label.replace(/^waiting for |^rate-limited by the model API$/, m => m.startsWith('rate') ? 'rate limit' : '')} ${fmt(w.asleep * 1000)}`).join(' · ')
+      : '–';
     const links = tr.querySelector('.links');
     if (a.diff && a.diff.length) {
       const b = document.createElement('button');
@@ -817,7 +837,7 @@ function renderResults() {
     tbody.appendChild(tr);
     if (openDiffs.has(a.name)) {
       const dr = document.createElement('tr');
-      dr.innerHTML = '<td colspan="6"><pre class="rdiff mono"></pre></td>';
+      dr.innerHTML = '<td colspan="7"><pre class="rdiff mono"></pre></td>';
       const pre = dr.querySelector('pre');
       for (const line of a.diff) {
         const sp = document.createElement('span');
@@ -873,12 +893,19 @@ function renderUsage(list) {
   add(mb(allAtOnce), true);
   add(` if all ${total} ran at once (${mb(u.perAgentMemMi)} each), `);
   add(`${(allAtOnce / Math.max(1, u.peakMemMi)).toFixed(1)}× less.`, true);
-  const reviewing = list.filter(a => a.reviewing && !a.approved && !a.done && !a.failed && a.state !== 'RUNNING').length;
-  if (reviewing) {
+  const sleeping = list.filter(asleepWaiting).length;
+  if (sleeping) {
     d.appendChild(document.createElement('br'));
-    add(`${reviewing} agents waiting for review hold `);
+    add(`${sleeping} agents waiting (for review, CI, a rate limit or another agent) hold `);
     add('0 MB', true);
-    add(`. Kept running, they would hold ≈ ${mb(reviewing * u.perAgentMemMi)}.`);
+    add(`. Kept running, they would hold ≈ ${mb(sleeping * u.perAgentMemMi)}.`);
+  }
+  const slept = list.reduce((s, a) => s + (a.waits || []).reduce((t, w) => t + (w.asleep || 0), 0), 0);
+  if (slept) {
+    d.appendChild(document.createElement('br'));
+    add('Time agents spent asleep instead of holding a pod: ');
+    add(fmt(slept * 1000), true);
+    add(' (agent-minutes).');
   }
 }
 

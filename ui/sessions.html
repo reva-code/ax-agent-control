@@ -72,7 +72,7 @@ main{padding:18px 24px 30px;display:grid;grid-template-columns:repeat(auto-fill,
   <div class="filters" id="filters">
     <button data-f="all" class="on">All</button>
     <button data-f="working">Working</button>
-    <button data-f="review">Waiting for review</button>
+    <button data-f="review">Asleep, waiting</button>
     <button data-f="done">Finished</button>
   </div>
   <a class="back" href="/">← Dashboard</a>
@@ -92,6 +92,9 @@ function status(a) {
   if (a.pending === 'pause') return ['PAUSING', 'pause', 'working'];
   if (a.reviewing && !a.approved && a.state === 'RUNNING') return ['WORKING', 'run', 'working'];
   if (a.reviewing && !a.approved) return ['WAITING FOR REVIEW', 'susp', 'review'];
+  const w = a.waitFor;
+  if (w && !w.released && a.state !== 'RUNNING') return [`ASLEEP · ${w.label.toUpperCase()}`, 'susp', 'review'];
+  if (w && w.released && a.state !== 'RUNNING') return ['WAKING', 'resume', 'working'];
   if (a.approved) return ['APPROVED · FINISHING', 'resume', 'working'];
   if (a.phase === 'starting') return [a.launchStep ? a.launchStep.toUpperCase() : 'STARTING', 'resume', 'working'];
   if (a.phase === 'queued') return ['QUEUED', 'susp', 'working'];
@@ -164,7 +167,7 @@ function render(state) {
   const counts = { working: 0, review: 0, done: 0 };
   list.forEach(a => { counts[status(a)[2]]++; });
   $('counts').innerHTML = '';
-  for (const [label, n] of [['agents', list.length], ['working', counts.working], ['waiting for review', counts.review], ['finished', counts.done]]) {
+  for (const [label, n] of [['agents', list.length], ['working', counts.working], ['asleep, waiting', counts.review], ['finished', counts.done]]) {
     const s = document.createElement('span');
     s.innerHTML = '<b></b> ';
     s.querySelector('b').textContent = n;

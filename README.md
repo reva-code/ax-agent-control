@@ -31,6 +31,11 @@ agents doing the work.
 - **Waiting is free.** An agent waiting for review is *suspended*: a full snapshot
   (memory, processes, files) goes to shared storage and the agent holds no CPU or RAM.
   Approving resumes it in ~0.3 s on whichever node has room.
+- **Every long wait is free, not just review.** Agents announce what they are waiting for
+  and are suspended the same way, then woken automatically when it happens: test writers
+  wait for a CI run, docs writers wait for a coder's change, and coders told to back off by
+  the model API sleep through the rate limit. The dashboard shows what each sleeping agent
+  is waiting for. (Shown with simulated agents; real Claude agents use only the review wait.)
 - **Admission by real capacity.** Every agent declares its size and every worker pod
   declares its own; Agent Substrate only places an agent where it fits. When nothing
   fits, the agent waits (AX keeps it suspended rather than failing it) and starts as soon
@@ -98,6 +103,7 @@ metrics-server (every 4 s). The page polls the server every second.
 | 25 agents, max 6 working | peak 0.72 GB vs ~3 GB if all ran at once (~4×) |
 | 30 simulated agents, Substrate admission | 24 admitted (6144/6144 MiB booked), 6 waited, all parked for review by 90 s, Approve all → done in 30 s, 0 failures |
 | Pause | pod booking drops to 0 immediately |
+| 12 simulated agents with all four kinds of wait | 596 agent-seconds asleep (rate limit 26 s, CI 28–38 s, waiting for a coder 10–12 s, review up to 66 s); all 12 asleep at once used 203 MiB in total; 0 failed wake-ups |
 
 Model costs are unchanged by any of this; what goes down is the cost of *hosting*
 agents while they wait (memory and reserved capacity).
@@ -132,6 +138,8 @@ docs/
 - A resume rejected with `ResourceExhausted` keeps the task **Suspended**
   (`WaitingForCapacity`) and returns `ResourceExhausted`, instead of marking it Failed.
   Covered by new unit tests.
+- A resume whose caller gives up waiting still records the task as Running (the status
+  save no longer uses the cancelled request context). Covered by a new unit test.
 - `AX_SNAPSHOT_SCOPE=full`: pause/suspend keep process memory (AX's default `DATA` scope
   discards it and resumes from the golden snapshot).
 - Deploy config for a local rustfs bucket; `ko` builds for `linux/arm64`.
@@ -199,13 +207,22 @@ API key.
    python3 ui/server.py      # http://localhost:8787 · Sessions: /sessions · offline UI: /?mock
    ```
 
+**After the laptop or VM restarts,** the worker pods come back with new IP addresses
+but Substrate still routes to the old ones. With no agents running, re-register them:
+
+```sh
+kubectl --context kind-kind -n default rollout restart deploy/pool-kind-worker deploy/pool-kind-worker2
+```
+
 ## Using it
 
 1. **Choose tasks:** tick preloaded tasks and/or type your own (`tests:` / `docs:` prefixes
    pick the role). Options: *Push approved changes to GitHub*, *Simulate*, and the demo
    pace (seconds an agent keeps working visibly before it is parked).
 2. **Run:** watch agents land on pods, work, and park in *Snapshot storage* as
-   *Waiting for review* with their AI verdict; follow them on the Sessions page.
+   *Waiting for review* with their AI verdict; follow them on the Sessions page. Simulated
+   test writers, docs writers and some coders also sleep while waiting for CI, a coder or a
+   rate limit, and wake on their own.
 3. **Approve** one by one or *Approve all waiting*. Pause / Suspend / *Resume on a node*
    work on any working agent.
 4. **Results** at the bottom: outcome, verdict, nodes, diff, branch and pull-request links.

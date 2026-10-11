@@ -19,6 +19,13 @@ snapshot storage as soon as it is waiting for review, so waiting costs no CPU
 or RAM. On approval the agent is resumed wherever there is room, receives the
 approval through `ax ssh`, and finishes.
 
+Review is one kind of wait. An agent can also announce other waits with
+`AX-STEP: wait <kind> <arg>`: `ci <seconds>` (a CI run elsewhere),
+`ratelimit <seconds>` (the model API asked it to back off) and `agent <role>`
+(another agent's change). It is suspended the same way, and the scheduler
+wakes it when the thing it waits for happens: the time is up, or the other
+agent has its change ready. The wake-up arrives as /tmp/ax-wake-<kind>.
+
 Admission is Substrate's: every agent declares its CPU/memory limits, every
 worker pod declares its size, and Substrate only places an agent where it fits.
 When nothing fits, resume returns ResourceExhausted; the agent stays queued and
@@ -234,6 +241,7 @@ def new_agent(name, prompt, branch, node_hint, phase, kind="claude-push", batch=
         "snapshot": None, "via": None, "activeMs": 0, "stateSince": time.time(), "hold": False,
         "slices": 0, "pending": None, "sliceStart": None, "lastRan": 0.0,
         "reviewing": False, "approved": False, "reviewSince": None, "diff": [], "pushed": None,
+        "waitFor": None, "waits": [], "_parkedAt": None,
         "restartOf": None, "_seen": set(), "_lastLogPoll": 0, "_created": "", "_lastOutput": 0.0, "_signaled": False,
     }
 
@@ -469,8 +477,85 @@ def awake(a):
 
 
 def parked(a):
-    """Suspended while it waits for review; it needs no slot until approved."""
-    return a["reviewing"] and not a["approved"]
+    """Idle until something outside it happens (a review, a CI run, another
+    agent); it needs no slot until then, so it is suspended meanwhile."""
+    w = a["waitFor"]
+    return (a["reviewing"] and not a["approved"]) or bool(w and not w["released"])
+
+
+def wait_since(a):
+    w = a["waitFor"]
+    return w["since"] if w and not w["released"] else (a["reviewSince"] or time.time())
+
+
+def wait_label(a):
+    w = a["waitFor"]
+    return w["label"] if w and not w["released"] else "waiting for review"
+
+
+WAIT_KINDS = {"ci": "waiting for CI", "ratelimit": "rate-limited by the model API", "agent": "waiting for another agent"}
+
+
+def start_wait(a, spec):
+    """The agent says it is about to wait; record what for and when it can wake."""
+    kind, _, arg = spec.partition(" ")
+    if kind not in WAIT_KINDS:
+        return
+    now = time.time()
+    w = {"kind": kind, "label": WAIT_KINDS[kind], "since": now, "until": None, "on": None,
+         "released": False, "signaled": False}
+    if kind in ("ci", "ratelimit"):
+        w["until"] = now + (int(arg) if arg.isdigit() else 45)
+        event(a["name"], f"{w['label']} (~{int(w['until'] - now)}s) · idle, still holding its pod", "shift")
+    else:
+        dep = pick_dependency(a, arg or "coder")
+        if dep:
+            w["on"], w["label"] = dep["name"], f"waiting for {dep['name']}"
+            event(a["name"], f"{w['label']} to finish its change · idle, still holding its pod", "shift")
+        else:
+            w["released"] = True
+            event(a["name"], f"no {arg or 'coder'} agent to wait for · going ahead")
+    a["waitFor"] = w
+
+
+def pick_dependency(a, role):
+    """The unfinished agent of `role` with the fewest agents already waiting on it."""
+    with lock:
+        load = {}
+        for b in agents.values():
+            w = b["waitFor"]
+            if w and w["on"]:
+                load[w["on"]] = load.get(w["on"], 0) + 1
+        options = [b for b in agents.values() if b is not a and b["role"] == role and b["batch"]
+                   and not finished(b) and not b["reviewing"]]
+        return min(options, key=lambda b: (load.get(b["name"], 0), b["name"])) if options else None
+
+
+def check_wait(a, now):
+    """Release a wait once what it waits for has happened."""
+    w = a["waitFor"]
+    if not w or w["released"] or finished(a):
+        return
+    if w["until"] and now >= w["until"]:
+        msg = "CI run finished · all checks passed" if w["kind"] == "ci" else "rate-limit backoff over"
+    elif w["kind"] == "agent":
+        dep = agents.get(w["on"])
+        if dep and not finished(dep) and not dep["reviewing"]:
+            return
+        msg = f"{w['on']} has its change ready" if dep and dep["reviewing"] else f"{w['on']} finished"
+    else:
+        return
+    w["released"] = True
+    note_slept(a, w)
+    event(a["name"], f"{msg} · waking it", "done")
+
+
+def note_slept(a, w):
+    """Remember how long a wait lasted and how much of it the agent spent asleep."""
+    now = time.time()
+    asleep = int(now - a["_parkedAt"]) if a["_parkedAt"] else 0
+    a["_parkedAt"] = None
+    a["waits"].append({"label": w["label"], "seconds": int(now - w["since"]), "asleep": asleep})
 
 
 def waiting(a):
@@ -514,11 +599,39 @@ def replace_lost(a):
     threading.Thread(target=launch, args=(b, False), daemon=True).start()
 
 
+def touch_in_sandbox(name, path):
+    """Create `path` inside the agent's sandbox through AX's guest channel."""
+    rc, _, err = run(AX + ["ssh", name, "--", "touch", path], timeout=30)
+    if rc and 'in phase "Suspended"' in err:
+        # AX can miss that a slow first start succeeded (its client gives up
+        # after 15 s and the status save is cancelled), so it still calls a
+        # running agent suspended. Resuming again re-syncs it; the actor is
+        # already running, so this is quick.
+        run(AX + ["resume", "task", name], timeout=60)
+        rc, _, err = run(AX + ["ssh", name, "--", "touch", path], timeout=30)
+    return rc, err
+
+
+def deliver_wake(a):
+    """Tell a woken agent that what it waited for has happened (/tmp/ax-wake-<kind>)."""
+    name, w = a["name"], a["waitFor"]
+    for attempt in range(6):
+        rc, err = touch_in_sandbox(name, f"/tmp/ax-wake-{w['kind']}")
+        if rc == 0:
+            a["waitFor"], a["_lastOutput"] = None, time.time()
+            event(name, "wake-up delivered · continuing", "done")
+            break
+        time.sleep(2)
+    else:
+        event(name, f"could not deliver wake-up: {short_error(err)}", "error")
+    a["pending"] = None
+
+
 def deliver_approval(a):
     """Write /tmp/ax-approved inside the agent's sandbox through AX's guest channel."""
     name = a["name"]
     for attempt in range(6):
-        rc, _, err = run(AX + ["ssh", name, "--", "touch", "/tmp/ax-approved"], timeout=30)
+        rc, err = touch_in_sandbox(name, "/tmp/ax-approved")
         if rc == 0:
             a["_signaled"], a["_lastOutput"] = True, time.time()
             event(name, "approval delivered · continuing", "done")
@@ -533,6 +646,7 @@ def approve(a):
     if not a["reviewing"] or a["approved"] or finished(a):
         return False
     a["approved"] = True
+    note_slept(a, {"label": "waiting for review", "since": a["reviewSince"] or time.time()})
     waited = int(time.time() - (a["reviewSince"] or time.time()))
     event(a["name"], f"approved after {waited}s of review · it held no CPU or RAM while waiting")
     return True
@@ -551,19 +665,26 @@ def schedule_once():
     now = time.time()
     with lock:
         live = list(agents.values())
+        for a in live:
+            check_wait(a, now)
         # Free the slots of finished agents.
         to_archive = [a for a in live if (a["done"] or a["failed"])
                       and a["phase"] in ("live", "failed") and not a["pending"] and a["state"] != "DONE"]
-        # An agent waiting for review is idle: suspend it so the wait costs nothing.
+        # An agent that is waiting (for review, CI, another agent) is idle:
+        # suspend it so the wait costs nothing.
         to_park = [a for a in live if parked(a) and a["state"] == "RUNNING" and not a["pending"]
-                   and now - (a["reviewSince"] or now) >= settings["parkDelay"]
+                   and now - wait_since(a) >= settings["parkDelay"]
                    and not finished(a)]
+        # A woken agent that is awake hears that what it waited for has happened.
+        to_wake = [a for a in live if a["waitFor"] and a["waitFor"]["released"] and a["state"] == "RUNNING"
+                   and not a["pending"] and not finished(a)]
         # An approved agent that is awake gets its approval.
         to_signal = [a for a in live if a["approved"] and not a["_signaled"] and a["state"] == "RUNNING"
                      and not a["pending"] and not finished(a)]
         n_awake = sum(1 for a in live if awake(a))
         # Approved agents first (they are nearly done), then whoever has waited longest.
-        queue = sorted((a for a in live if waiting(a)), key=lambda a: (not a["approved"], a["lastRan"]))
+        queue = sorted((a for a in live if waiting(a)),
+                       key=lambda a: (not (a["approved"] or a["waitFor"]), a["lastRan"]))
         # Substrate decides what fits. After a "no room" answer, wait until
         # capacity frees up (or a short timeout) before trying again.
         if capacity["freedAt"] > capacity["noRoomAt"] or now - capacity["noRoomAt"] > RETRY_SECONDS:
@@ -573,10 +694,10 @@ def schedule_once():
         cap = settings["maxRunning"]
         starts = ready[:3] if not cap else ready[:max(0, min(3, cap - n_awake))]
         # Rarely, an agent's process is gone after a restore while its sandbox
-        # keeps running. Detect the silence and replace the agent. Agents
-        # waiting for review are quiet on purpose.
+        # keeps running. Detect the silence and replace the agent. Waiting
+        # agents are quiet on purpose.
         stalled = [a for a in live if a["batch"] and not finished(a) and not a["pending"]
-                   and a["state"] == "RUNNING" and a["sliceStart"] and not parked(a)
+                   and a["state"] == "RUNNING" and a["sliceStart"] and not parked(a) and not a["waitFor"]
                    and (a["_signaled"] or not a["approved"])
                    and now - max(a["sliceStart"], a["_lastOutput"]) > STALL_SECONDS.get(a["kind"], 240)]
     for a in stalled:
@@ -585,8 +706,12 @@ def schedule_once():
         a["pending"] = "archive"
         threading.Thread(target=lambda a=a: (archive(a), a.update(pending=None)), daemon=True).start()
     for a in to_park:
-        event(a["name"], "waiting for review · suspended to storage, holding no CPU or RAM", "shift")
+        a["_parkedAt"] = time.time()
+        event(a["name"], f"{wait_label(a)} · suspended to storage, holding no CPU or RAM", "shift")
         threading.Thread(target=act, args=(a, "suspend", None, False), daemon=True).start()
+    for a in to_wake:
+        a["pending"] = "wake"
+        threading.Thread(target=deliver_wake, args=(a,), daemon=True).start()
     for a in to_signal:
         a["pending"] = "approve"
         threading.Thread(target=deliver_approval, args=(a,), daemon=True).start()
@@ -739,6 +864,8 @@ def handle_log_line(a, line):
         elif marker == "verdict":
             a["verdict"] = rest
             event(name, f"AI reviewer: {rest}", "done" if rest.upper().startswith("APPROVE") else "shift")
+        elif marker == "wait" and not a["waitFor"]:
+            start_wait(a, rest)
         elif marker == "review" and not a["reviewing"]:
             a["reviewing"], a["reviewSince"] = True, time.time()
         elif marker == "approved":

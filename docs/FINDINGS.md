@@ -95,3 +95,28 @@ moment it is paused, no worker has anything booked for it. A paused agent holds 
 disk space on that node and must resume there; suspending moves the snapshot to shared
 storage and frees the node's disk as well. Snapshots hold only memory actually in use
 (a paused test agent's pages were ~3.4 MB on disk).
+
+## 13. Worker pods change address after a restart; Substrate keeps the old one
+
+After the VM restarted, every worker pod came back with a new IP, but Substrate's worker
+records kept the old addresses. Sandboxes kept running, yet nothing could reach them:
+`ax ssh` failed with "upstream connect error … connection timeout", AX's workspace check
+never passed, so every `ax resume` took its full 15 s timeout. Restarting the worker pool
+deployments (with no actors on them) re-registers workers at their current addresses.
+
+## 14. AX lost the result of a slow resume
+
+The `ax` client waits 15 s for a resume, and the server saved the new status using the
+request's context. When a resume took longer (finding 13), the client gave up, the save
+was cancelled, and the task stayed "Suspended" in AX while its actor ran on Substrate, so
+`ax ssh` refused to connect. The server now saves with `context.WithoutCancel`; a unit
+test with a store that rejects cancelled contexts reproduces the bug and checks the fix.
+The dashboard also re-syncs AX once if `ax ssh` reports a stale "Suspended".
+
+## 15. Human review is one of many idle waits
+
+Agents also sit idle waiting for CI, for other agents, for rate limits to clear and for
+outside events. The same pattern covers all of them: the agent announces the wait
+(`AX-STEP: wait <kind>`), is suspended, and is woken through AX's guest channel when the
+thing happens. Short waits on model replies are not worth it: suspending cuts the live
+connection and the snapshot takes about as long as the wait.

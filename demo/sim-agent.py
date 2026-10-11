@@ -6,6 +6,11 @@ then waits for a human to approve its change. It has no network access and
 prints the same AX-STEP progress markers as agent-run.sh, plus AX-SAY lines
 narrating what it does in plain sentences. AGENT_ROLE (coder, tester, docs)
 flavours what it says. Each run is seeded by TASK_NAME so it is repeatable.
+
+Besides the human review, each role shows another kind of idle wait, announced
+with `AX-STEP: wait ...` so the platform can suspend it meanwhile: a test
+writer waits for a CI run, a docs writer waits for a coder's change, and some
+coders are told by the model API to back off (rate limit).
 """
 import hashlib
 import os
@@ -57,6 +62,14 @@ def wait(lo, hi):
     time.sleep(rnd.uniform(lo, hi))
 
 
+def wait_for(kind, spec, why):
+    """Announce an idle wait and sleep until the platform delivers the wake-up."""
+    say(why)
+    step(f"wait {kind} {spec}".strip())
+    while not os.path.exists(f"/tmp/ax-wake-{kind}"):
+        time.sleep(1)
+
+
 def burn(seconds):
     """Busy CPU, as when running tests."""
     end, x = time.time() + seconds, b""
@@ -67,6 +80,9 @@ def burn(seconds):
 step("plan")
 say(f"Hi, I'm {name}, a {role} agent. My job: {rnd.choice(profile['jobs'])}.")
 wait(3, 6)
+if role == "docs":
+    wait_for("agent", "coder", "I document what the coders change, so I'll wait until a coder has its change ready.")
+    say("The coder's change is ready. Reading it so the docs match.")
 say("First I'll read the code, then make a small, careful change.")
 wait(1, 3)
 
@@ -81,6 +97,9 @@ step("edit")
 for f in picked[:2]:
     say(f"Editing {f}: {rnd.choice(profile['edits'])}.")
     wait(3, 7)
+if role == "coder" and rnd.random() < 0.3:
+    wait_for("ratelimit", str(rnd.randint(30, 45)), "The model API says I'm sending too many requests. Backing off before I retry.")
+    say("Backoff over. Retrying the request.")
 
 step("test")
 say(profile["check"])
@@ -89,6 +108,9 @@ if role == "docs":
     say("The docs match the code.")
 else:
     say(f"All {rnd.randint(8, 24)} tests passed.")
+if role == "tester":
+    wait_for("ci", str(rnd.randint(40, 55)), "Started the full test suite on CI. It takes a while, so I'll wait for CI to report back.")
+    say("CI finished: all checks passed. Picking up where I left off.")
 
 # A simulated AI review, standing in for the read-only Claude review pass.
 step("ai-review")
