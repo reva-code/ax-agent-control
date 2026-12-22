@@ -1,0 +1,30 @@
+apiVersion: ax.io/v1alpha1
+kind: Workspace
+metadata:
+  name: tag-transition-workspace
+  atespace: default
+spec:
+  git:
+    - name: origin
+      repo: "https://${GITHUB_TOKEN}@github.com/reva-code/tag-transition-target.git"
+      branch: "master"
+---
+apiVersion: ax.io/v1alpha1
+kind: Task
+metadata:
+  name: ax-mechanics-demo
+  atespace: default
+spec:
+  image: "localhost:5001/ax-task-runner@sha256:1e227dc43f220d65b3639f434b4c5281027dadb21b6ce4b48e462616c0898cb3"
+  command: ["sh", "-c", "set -e\ncd /workspace/tag-transition-target\ngit config user.email 'ax-demo-bot@ax-demo.local'\ngit config user.name 'AX demo task'\npython3 -c \"\\nimport re\\n\\npath = \\\"app.py\\\"\\nsrc = open(path).read()\\n\\nif \\\"import re\\\" not in src:\\n    src = src.replace(\\\"import json\\\\n\\\", \\\"import json\\\\nimport re\\\\n\\\", 1)\\n\\nold_func = (\\n    \\\"def is_valid_ticket_id(ticket_id):\\\\n\\\"\\n    \\\"    \\\\\\\"\\\\\\\"\\\\\\\"Returns True if `ticket_id` looks like a valid ticket id.\\\\n\\\"\\n    \\\"\\\\n\\\"\\n    \\\"    TODO: implement validation \\\\u2014 a valid id looks like \\\\\\\"TICKET-\\\\\\\" followed\\\\n\\\"\\n    \\\"    by one or more uppercase letters/digits, e.g. \\\\\\\"TICKET-R1\\\\\\\", \\\\\\\"TICKET-42\\\\\\\".\\\\n\\\"\\n    \\\"    \\\\\\\"\\\\\\\"\\\\\\\"\\\\n\\\"\\n    \\\"    raise NotImplementedError\\\"\\n)\\nnew_func = (\\n    \\\"def is_valid_ticket_id(ticket_id):\\\\n\\\"\\n    \\\"    \\\\\\\"\\\\\\\"\\\\\\\"Returns True if `ticket_id` looks like a valid ticket id.\\\\n\\\"\\n    \\\"\\\\n\\\"\\n    \\\"    A valid id looks like \\\\\\\"TICKET-\\\\\\\" followed by one or more uppercase\\\\n\\\"\\n    \\\"    letters/digits, e.g. \\\\\\\"TICKET-R1\\\\\\\", \\\\\\\"TICKET-42\\\\\\\".\\\\n\\\"\\n    \\\"    \\\\\\\"\\\\\\\"\\\\\\\"\\\\n\\\"\\n    \\\"    return bool(re.match(r\\\\\\\"^TICKET-[A-Z0-9]+$\\\\\\\", ticket_id))\\\"\\n)\\nassert old_func in src, \\\"function body not found - app.py may have changed\\\"\\nsrc = src.replace(old_func, new_func, 1)\\nopen(path, \\\"w\\\").write(src)\\nprint(\\\"patched app.py\\\")\\n\"\ngit add app.py\ngit commit -m 'Implement is_valid_ticket_id with a regex\n\nMade by an AX Task: a real sandboxed actor cloned this repo over an\negress-policy-gated connection, edited the file, and is pushing this\ncommit, all orchestrated declaratively via ax.io Task/Workspace specs.'\ngit push origin master\n"]
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "1Gi"
+    limits:
+      cpu: "2"
+      memory: "2Gi"
+  workspaces:
+    - name: tag-transition-workspace
+      path: "/workspace"
+  debug: true
