@@ -10,8 +10,9 @@ Agent Substrate:
   POST /api/batch         {tasks: [{prompt, role}], simulate, push}   one agent per task
   POST /api/settings      {maxRunning (0 = Substrate decides), push}
   POST /api/approve-all                    approve every agent waiting for review
-  POST /api/clear                          forget finished agents
+  POST /api/clear                          dismiss every finished agent
   POST /api/agents/<name>/<action>         pause | suspend | resume | dismiss | approve
+  POST /api/agents/<name>/safe-<action>    pause | suspend at the next point with no model call open
 
 Batch agents work, then wait for a human to review their diff. The scheduler
 never interrupts an agent that is working; it suspends an agent to shared
@@ -70,6 +71,9 @@ STEPS = {
     "claude-push": (["Clone repo", "Claude working", "Commit", "Push to GitHub"], ["clone", "claude", "commit", "push"]),
     "claude": (["Clone repo", "Claude working", "Diff ready", "AI review", "Waiting for review", "Finishing"],
                ["clone", "claude", "summary", "ai-review", "review", "approved"]),
+    # goose agents run the same script and markers as Claude ones; goose drives the "claude" step.
+    "goose": (["Clone repo", "goose working", "Diff ready", "AI review", "Waiting for review", "Finishing"],
+              ["clone", "claude", "summary", "ai-review", "review", "approved"]),
     "sim": (["Plan", "Read code", "Edit", "Test", "AI review", "Waiting for review", "Finishing"],
             ["plan", "read", "edit", "test", "ai-review", "review", "approved"]),
 }
@@ -168,11 +172,15 @@ stats = {"completed": 0, "lastResumeMs": None, "error": None}
 # push: whether batch Claude agents push their branch to GitHub once approved.
 # parkDelay: seconds an agent waiting for review stays visibly in its pod before
 # it is suspended to storage (a demo pace; 0 suspends it at once).
-settings = {"maxRunning": 0, "push": True, "parkDelay": 15}
+settings = {"maxRunning": 0, "push": True, "parkDelay": 30}
 REPO_URL_WEB = "https://" + render_task.REPO.removesuffix(".git")
 # When Substrate last said "no room", and when capacity last freed up.
 capacity = {"noRoomAt": 0.0, "freedAt": 0.0}
 RETRY_SECONDS = 10
+# Agent Factory (AX mode): its actors ("af-…") as Substrate reports them, plus labels/activity from its API.
+AF_API = os.environ.get("AF_API", "http://localhost:8000")
+af_actors = {}    # actor name -> {"state", "pod", "node", "created"}
+af_cache = {"at": 0.0, "data": None}
 usage = {
     "pods": {},            # pod -> {"cpuM": int, "memMi": int}
     "nodes": {},           # node -> {"cpuM", "memMi", "agents"}
@@ -181,6 +189,31 @@ usage = {
 
 
 # ---------- helpers ----------
+
+def agent_factory_state():
+    """The Agent Factory's actors joined with their live Substrate state (cached for 2 s; empty if it isn't running)."""
+    import urllib.request
+    now = time.time()
+    if now - af_cache["at"] > 2:
+        af_cache["at"] = now
+        try:
+            with urllib.request.urlopen(AF_API + "/api/ax/actors", timeout=0.8) as r:
+                af_cache["data"] = json.loads(r.read())
+        except Exception:
+            af_cache["data"] = None
+    info = af_cache["data"]
+    with lock:
+        live = dict(af_actors)
+    rows = []
+    for a in (info or {}).get("actors", []):
+        st = live.pop(a["actor"], None)
+        if st or a.get("activity") or a.get("queued"):
+            # No actor yet: being created for a job, or not needed until its queued step's turn.
+            rows.append({**a, **(st or {"state": "QUEUED" if a.get("queued") and not a.get("activity") else "CREATING"})})
+    rows += [{"actor": n, "label": n, "role": "agent", **st} for n, st in live.items()]  # not known to the app
+    return {"available": info is not None, "axMode": bool(info and info.get("ax_mode")),
+            "appUrl": (info or {}).get("app_url"), "actors": rows}
+
 
 def run(cmd, timeout=60):
     try:
@@ -241,7 +274,7 @@ def new_agent(name, prompt, branch, node_hint, phase, kind="claude-push", batch=
         "snapshot": None, "via": None, "activeMs": 0, "stateSince": time.time(), "hold": False,
         "slices": 0, "pending": None, "sliceStart": None, "lastRan": 0.0,
         "reviewing": False, "approved": False, "reviewSince": None, "diff": [], "pushed": None,
-        "waitFor": None, "waits": [], "_parkedAt": None,
+        "waitFor": None, "waits": [], "_parkedAt": None, "safe": None, "_safeHeld": False,
         "restartOf": None, "_seen": set(), "_lastLogPoll": 0, "_created": "", "_lastOutput": 0.0, "_signaled": False,
     }
 
@@ -322,7 +355,8 @@ def apply_task(a):
         try:
             push = a["kind"] == "claude-push" or (a["batch"] and settings["push"])
             task = render_task.build_task(a["name"], a["prompt"], a["branch"], push=push, review=a["batch"],
-                                          profile=PROFILES.get(a["role"]) if a["batch"] else None)
+                                          profile=PROFILES.get(a["role"]) if a["batch"] else None,
+                                          runtime="goose" if a["kind"] == "goose" else "claude")
         except SystemExit as e:  # render_task reports problems via sys.exit
             raise Fail(str(e))
         path = render_task.SECRETS / "rendered" / f"{a['name']}.yaml"
@@ -445,8 +479,59 @@ def act(a, action, node=None, manual=True):
             event(name, f"{action} failed: {short_error(err)}", "error")
         elif action == "resume":
             stats["lastResumeMs"] = took
+            if a.get("_safeHeld"):
+                threading.Thread(target=release_hold, args=(a,), daemon=True).start()
     finally:
         a["pending"] = None
+
+
+# ---------- pause / suspend when safe (Claude agents) ----------
+
+SAFE_WAIT_SECONDS = 900
+
+
+def safe_hold(a, action):
+    """Pause or suspend a Claude agent at its next safe point, between model calls, so no API call is cut.
+
+    agent-run.sh installs a Claude Code PreToolUse hook. It runs once a model reply is complete and before
+    the tool that reply asked for, when no API call is open. While /tmp/ax-hold exists, the hook creates
+    /tmp/ax-safe-point and waits there; the agent is then paused or suspended. Resuming removes the hold."""
+    name = a["name"]
+    try:
+        rc, err = in_sandbox(name, "touch", "/tmp/ax-hold")
+        if rc:
+            event(name, f"{action} when safe failed: {short_error(err)}", "error")
+            return
+        deadline = time.time() + SAFE_WAIT_SECONDS
+        while time.time() < deadline:
+            if name not in agents or finished(a) or a["state"] != "RUNNING":
+                return
+            if parked(a):
+                # Claude finished and the agent is waiting for review: it is suspended there anyway.
+                in_sandbox(name, "rm", "-f", "/tmp/ax-hold")
+                event(name, f"{action} request dropped · Claude finished; waiting agents are suspended anyway")
+                return
+            if run(AX + ["ssh", name, "--", "test", "-f", "/tmp/ax-safe-point"], timeout=30)[0] == 0:
+                event(name, f"safe point reached (reply complete, before its next tool) · {action}", "shift")
+                a["_safeHeld"] = True
+                a["safe"] = None
+                act(a, action)
+                return
+            time.sleep(2)
+        in_sandbox(name, "rm", "-f", "/tmp/ax-hold")
+        event(name, f"{action} request dropped · no safe point within {SAFE_WAIT_SECONDS // 60} min", "error")
+    finally:
+        a["safe"] = None
+
+
+def release_hold(a):
+    """Let a resumed agent continue from its safe point: remove /tmp/ax-hold so the hook returns."""
+    for _ in range(6):
+        if in_sandbox(a["name"], "rm", "-f", "/tmp/ax-hold")[0] == 0:
+            a["_safeHeld"] = False
+            return
+        time.sleep(2)
+    event(a["name"], "could not release the safe-point hold after resume", "error")
 
 
 def archive(a, forget=False):
@@ -599,17 +684,22 @@ def replace_lost(a):
     threading.Thread(target=launch, args=(b, False), daemon=True).start()
 
 
-def touch_in_sandbox(name, path):
-    """Create `path` inside the agent's sandbox through AX's guest channel."""
-    rc, _, err = run(AX + ["ssh", name, "--", "touch", path], timeout=30)
+def in_sandbox(name, *cmd):
+    """Run a short command inside the agent's sandbox through AX's guest channel."""
+    rc, _, err = run(AX + ["ssh", name, "--", *cmd], timeout=30)
     if rc and 'in phase "Suspended"' in err:
         # AX can miss that a slow first start succeeded (its client gives up
         # after 15 s and the status save is cancelled), so it still calls a
         # running agent suspended. Resuming again re-syncs it; the actor is
         # already running, so this is quick.
         run(AX + ["resume", "task", name], timeout=60)
-        rc, _, err = run(AX + ["ssh", name, "--", "touch", path], timeout=30)
+        rc, _, err = run(AX + ["ssh", name, "--", *cmd], timeout=30)
     return rc, err
+
+
+def touch_in_sandbox(name, path):
+    """Create `path` inside the agent's sandbox through AX's guest channel."""
+    return in_sandbox(name, "touch", path)
 
 
 def deliver_wake(a):
@@ -738,10 +828,16 @@ def poll_cluster():
         nodes[:] = [{"name": n, "workers": sorted(p)} for n, p in sorted(by_node.items())]
         usage["booked"] = booked
         seen = set()
+        af_actors.clear()
         for rec in actors:
             name = rec.get("metadata", {}).get("name", "")
             status = rec.get("status", {})
             state = status.get("state", "").replace("ACTOR_STATE_", "")
+            if name.startswith("af-"):
+                wa = status.get("workerAssignment") or {}
+                af_actors[name] = {"state": state, "pod": wa.get("workerPod"), "node": wa.get("nodeName"),
+                                   "created": rec.get("metadata", {}).get("createTime", "")[:19]}
+                continue
             if name not in agents:
                 # Agents started outside the dashboard (e.g. launch.sh) still show up.
                 if not name.startswith("agent-") or state in ("CRASHED", "DELETING"):
@@ -1015,6 +1111,7 @@ class Handler(BaseHTTPRequestHandler):
                     "uiVersion": int((HERE / "index.html").stat().st_mtime),
                     "repoUrl": REPO_URL_WEB,
                 }
+            body["agentFactory"] = agent_factory_state()
             return self.send(200, body)
         self.send(404, {"error": "not found"})
 
@@ -1043,6 +1140,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(202, {"name": name})
         if self.path == "/api/batch" and isinstance(body.get("tasks"), list):
             simulate = bool(body.get("simulate"))
+            goose = not simulate and body.get("agent") == "goose"  # goose drives the work instead of Claude Code
+            if goose and not render_task.GOOSE_IMAGE:
+                return self.send(400, {"error": "goose image not built yet (GOOSE_IMAGE in demo/render_task.py)"})
             if "push" in body:
                 settings["push"] = bool(body["push"])
             items = []
@@ -1062,13 +1162,16 @@ class Handler(BaseHTTPRequestHandler):
                         agents[name] = new_agent(name, f"(simulated) {prompt}", None, None, "starting",
                                                  kind="sim", batch=True, role=role)
                     else:
-                        name = unique_name("agent-" + slug_for(prompt), taken)
+                        prefix = "goose-" if goose else "agent-"
+                        name = unique_name(prefix + slug_for(prompt), taken)
                         # Each agent works on its own branch, which is what gets pushed.
-                        branch = f"ax/{name[len('agent-'):]}-{os.urandom(2).hex()}"
-                        agents[name] = new_agent(name, prompt, branch, None, "starting", kind="claude", batch=True, role=role)
+                        branch = f"ax/{name[len(prefix):]}-{os.urandom(2).hex()}"
+                        agents[name] = new_agent(name, prompt, branch, None, "starting", kind="goose" if goose else "claude",
+                                                 batch=True, role=role)
                     taken.add(name)
                     created.append(agents[name])
-            mode = "simulated" if simulate else ("Claude, pushing approved changes" if settings["push"] else "Claude, local only")
+            who = "goose" if goose else "Claude"
+            mode = "simulated" if simulate else (f"{who}, pushing approved changes" if settings["push"] else f"{who}, local only")
             event("batch", f"{len(created)} tasks queued ({mode})")
             for a in created:
                 threading.Thread(target=launch, args=(a, False), daemon=True).start()
@@ -1127,11 +1230,18 @@ class Handler(BaseHTTPRequestHandler):
             event("scheduler", f"push approved changes: {'on' if settings['push'] else 'off'} · wait {settings['parkDelay']}s before suspending a waiting agent")
             return self.send(200, dict(settings))
         if self.path == "/api/clear":
+            # Forget every finished agent: those whose sandbox is already deleted at once, the rest
+            # (finished or failed, sandbox not yet cleaned up) are dismissed: sandbox deleted, then forgotten.
             with lock:
                 gone = [n for n, a in agents.items() if a["phase"] == "archived"]
                 for n in gone:
                     agents.pop(n, None)
-            return self.send(200, {"removed": len(gone)})
+                rest = [a for a in agents.values() if finished(a) and not a["pending"]]
+            for a in rest:
+                threading.Thread(target=act, args=(a, "dismiss"), daemon=True).start()
+            if gone or rest:
+                event("scheduler", f"dismissed {len(gone) + len(rest)} finished agent(s)")
+            return self.send(200, {"removed": len(gone) + len(rest)})
         if self.path == "/api/approve-all":
             with lock:
                 n = sum(approve(a) for a in list(agents.values()))
@@ -1142,13 +1252,37 @@ class Handler(BaseHTTPRequestHandler):
                 a = agents.get(m.group(1))
                 ok = bool(a) and approve(a)
             return self.send(200 if ok else 409, {"approved": ok})
+        m = re.fullmatch(r"/api/agents/([a-z0-9-]+)/safe-(pause|suspend)", self.path)
+        if m:
+            with lock:
+                a = agents.get(m.group(1))
+                if not a:
+                    return self.send(404, {"error": "no such agent"})
+                if a.get("safe") or a["pending"] or a["state"] != "RUNNING":
+                    return self.send(409, {"error": "agent is busy or not running"})
+                action = m.group(2)
+                # Only a Claude step can have a model call open; anywhere else, act at once.
+                in_call = a["kind"] != "sim" and STEPS[a["kind"]][1][min(a["step"], len(STEPS[a["kind"]][1]) - 1)] in ("claude", "ai-review")
+                if in_call:
+                    a["safe"] = {"action": action, "since": time.time()}
+                    event(a["name"], f"{action} requested · waiting for a safe point between model calls", "shift")
+            target = (safe_hold, (a, action)) if in_call else (act, (a, action))
+            threading.Thread(target=target[0], args=target[1], daemon=True).start()
+            return self.send(202, {"ok": True, "waitsForSafePoint": in_call})
         m = re.fullmatch(r"/api/agents/([a-z0-9-]+)/(pause|suspend|resume|dismiss)", self.path)
         if m:
             with lock:
                 a = agents.get(m.group(1))
             if not a:
                 return self.send(404, {"error": "no such agent"})
-            threading.Thread(target=act, args=(a, m.group(2), body.get("node")), daemon=True).start()
+            action = m.group(2)
+            # Suspending an agent whose diff awaits review just parks it now instead of after the park
+            # delay: approving it later still wakes it on its own.
+            manual = not (action == "suspend" and a["reviewing"] and not a["approved"])
+            if not manual:
+                a["_parkedAt"] = time.time()
+                event(a["name"], "waiting for review · suspended to storage now, holding no CPU or RAM", "shift")
+            threading.Thread(target=act, args=(a, action, body.get("node"), manual), daemon=True).start()
             return self.send(202, {"ok": True})
         self.send(404, {"error": "not found"})
 

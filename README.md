@@ -32,8 +32,8 @@ agents doing the work.
   (memory, processes, files) goes to shared storage and the agent holds no CPU or RAM.
   Approving resumes it in ~0.3 s on whichever node has room.
 - **Every long wait is free, not just review.** Agents announce what they are waiting for
-  and are suspended the same way, then woken automatically when it happens: test writers
-  wait for a CI run, docs writers wait for a coder's change, and coders told to back off by
+  and are suspended the same way, then woken automatically when it happens:
+  docs writers wait for a coder's change, and coders told to back off by
   the model API sleep through the rate limit. The dashboard shows what each sleeping agent
   is waiting for. (Shown with simulated agents; real Claude agents use only the review wait.)
 - **Admission by real capacity.** Every agent declares its size and every worker pod
@@ -103,7 +103,7 @@ metrics-server (every 4 s). The page polls the server every second.
 | 25 agents, max 6 working | peak 0.72 GB vs ~3 GB if all ran at once (~4×) |
 | 30 simulated agents, Substrate admission | 24 admitted (6144/6144 MiB booked), 6 waited, all parked for review by 90 s, Approve all → done in 30 s, 0 failures |
 | Pause | pod booking drops to 0 immediately |
-| 12 simulated agents with all four kinds of wait | 596 agent-seconds asleep (rate limit 26 s, CI 28–38 s, waiting for a coder 10–12 s, review up to 66 s); all 12 asleep at once used 203 MiB in total; 0 failed wake-ups |
+| 12 simulated agents with all kinds of wait (this run also included a simulated CI wait, since removed) | 596 agent-seconds asleep (rate limit 26 s, CI 28–38 s, waiting for a coder 10–12 s, review up to 66 s); all 12 asleep at once used 203 MiB in total; 0 failed wake-ups |
 
 Model costs are unchanged by any of this; what goes down is the cost of *hosting*
 agents while they wait (memory and reserved capacity).
@@ -221,7 +221,7 @@ kubectl --context kind-kind -n default rollout restart deploy/pool-kind-worker d
    pace (seconds an agent keeps working visibly before it is parked).
 2. **Run:** watch agents land on pods, work, and park in *Snapshot storage* as
    *Waiting for review* with their AI verdict; follow them on the Sessions page. Simulated
-   test writers, docs writers and some coders also sleep while waiting for CI, a coder or a
+   docs writers and some coders also sleep while waiting for a coder or a
    rate limit, and wake on their own.
 3. **Approve** one by one or *Approve all waiting*. Pause / Suspend / *Resume on a node*
    work on any working agent.

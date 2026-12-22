@@ -20,6 +20,9 @@ SECRETS = Path.home() / ".ax-demo-secrets"
 REPO = "github.com/reva-code/tag-transition-target.git"
 IMAGE = ("localhost:5001/ax-task-runner-claude@sha256:"
          "38645b30a5b49a88c6c521c6858c2f607c8089502184e584b2dc9965a899415c")
+# The same image plus goose and the Claude Code ACP adapter (Dockerfile.task-runner-goose).
+GOOSE_IMAGE = ("localhost:5001/ax-task-runner-goose@sha256:"
+               "11183b3820ebda49d73cef3e958538fb47795b847d9fc3cac323d09d66646c6d")
 
 
 def read_secret(name):
@@ -39,8 +42,11 @@ def claude_env_name(token):
     sys.exit("error: claude-token has an unrecognized format (expected sk-ant-oat... or sk-ant-api...)")
 
 
-def build_task(name, prompt, branch, push=True, review=False, profile=None):
-    """profile (optional): {"instructions", "tools", "model", "cpu", "memory", "ai_review"}."""
+def build_task(name, prompt, branch, push=True, review=False, profile=None, runtime="claude"):
+    """profile (optional): {"instructions", "tools", "model", "cpu", "memory", "ai_review"}.
+    runtime: "claude" (Claude Code) or "goose" (goose running Claude through its claude-acp provider)."""
+    if runtime == "goose" and not GOOSE_IMAGE:
+        sys.exit("error: GOOSE_IMAGE is not set in render_task.py (build Dockerfile.task-runner-goose first)")
     profile = profile or {}
     github = read_secret("github-token")
     claude = read_secret("claude-token")
@@ -62,6 +68,7 @@ def build_task(name, prompt, branch, push=True, review=False, profile=None):
         # A Claude API request in flight during a pause/suspend loses its
         # connection; time it out after 2 min (default 10) so Claude Code retries.
         "API_TIMEOUT_MS": "120000",
+        "AGENT_RUNTIME": runtime,
     }
     for key, var in (("instructions", "ROLE_INSTRUCTIONS"), ("tools", "ALLOWED_TOOLS"), ("model", "CLAUDE_MODEL")):
         if profile.get(key):
@@ -71,7 +78,7 @@ def build_task(name, prompt, branch, push=True, review=False, profile=None):
         "kind": "Task",
         "metadata": {"name": name, "atespace": "default"},
         "spec": {
-            "image": IMAGE,
+            "image": GOOSE_IMAGE if runtime == "goose" else IMAGE,
             "command": ["sh", "-c", (HERE / "agent-run.sh").read_text()],
             "env": [{"name": k, "value": v} for k, v in env.items()],
             # AX passes the limits to Substrate, which books them against a

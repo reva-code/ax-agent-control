@@ -40,8 +40,30 @@ git config user.email "ax-agent@ax-demo.local"
 git config user.name "AX agent ($TASK_NAME)"
 git checkout -q -b "$TASK_BRANCH"
 
+# "Pause / Suspend when safe": Claude Code runs this hook before every tool call. By then the model's
+# reply is complete and no API call is open, so the agent can be frozen here without cutting a call.
+# The dashboard asks by creating /tmp/ax-hold; the hook marks the safe point (/tmp/ax-safe-point) and
+# waits until the file is removed after resume.
+cat >/tmp/ax-safe-point.sh <<'EOF'
+#!/bin/sh
+cat >/dev/null
+[ -f /tmp/ax-hold ] || exit 0
+touch /tmp/ax-safe-point
+while [ -f /tmp/ax-hold ]; do sleep 1; done
+rm -f /tmp/ax-safe-point
+EOF
+chmod +x /tmp/ax-safe-point.sh
+mkdir -p "$HOME/.claude"
+cat >"$HOME/.claude/settings.json" <<'EOF'
+{"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/tmp/ax-safe-point.sh", "timeout": 86400}]}]}}
+EOF
+
 step claude
-say "Repository ready. Handing the task to Claude."
+if [ "${AGENT_RUNTIME:-claude}" = "goose" ]; then
+  say "Repository ready. Handing the task to goose (model: Claude, through goose's claude-acp provider)."
+else
+  say "Repository ready. Handing the task to Claude."
+fi
 PROMPT=$TASK_PROMPT
 if [ -n "${ROLE_INSTRUCTIONS:-}" ]; then
   # The agent's profile: what kind of agent it is and what it may change.
@@ -57,11 +79,26 @@ if [ "${REVIEW:-0}" = "1" ]; then
 
 As you work, start each step with one short, plain sentence saying what you are about to do."
 fi
-env -u REPO_URL -u AX_TASK_YAML -u AX_WORKSPACES_YAML \
-  claude -p "$PROMPT" $MODEL_ARGS \
-    --permission-mode acceptEdits \
-    --allowedTools "${ALLOWED_TOOLS:-Read,Edit,Write,Glob,Grep,Bash(python3:*),Bash(pytest:*)}" \
-    --output-format stream-json --verbose
+if [ "${AGENT_RUNTIME:-claude}" = "goose" ]; then
+  # goose (github.com/aaif-goose/goose) drives the work; its claude-acp provider runs Claude through the
+  # Claude Code ACP adapter on the same Claude login, so the model and egress are unchanged. Its text
+  # output becomes AX-SAY lines for the dashboard; its exit code goes through a file (sh has no pipefail).
+  rm -f /tmp/goose.rc
+  { env -u REPO_URL -u AX_TASK_YAML -u AX_WORKSPACES_YAML \
+      GOOSE_PROVIDER=claude-acp GOOSE_MODEL=default GOOSE_MODE=auto GOOSE_DISABLE_KEYRING=1 \
+      GOOSE_DISABLE_SESSION_NAMING=1 GOOSE_TELEMETRY_ENABLED=false \
+      goose run --no-session --max-turns "${GOOSE_MAX_TURNS:-60}" -t "$PROMPT" 2>&1 && rc=0 || rc=$?
+    echo "$rc" >/tmp/goose.rc
+  } | sed -u -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e '/^[[:space:]]*$/d' -e 's/^/AX-SAY: goose › /'
+  rc=$(cat /tmp/goose.rc 2>/dev/null || echo 1)
+  if [ "$rc" != 0 ]; then step failed "goose exited with code $rc"; exit 1; fi
+else
+  env -u REPO_URL -u AX_TASK_YAML -u AX_WORKSPACES_YAML \
+    claude -p "$PROMPT" $MODEL_ARGS \
+      --permission-mode acceptEdits \
+      --allowedTools "${ALLOWED_TOOLS:-Read,Edit,Write,Glob,Grep,Bash(python3:*),Bash(pytest:*)}" \
+      --output-format stream-json --verbose
+fi
 
 if [ "${REVIEW:-0}" = "1" ]; then
   # Show the change, then wait for a human. The scheduler suspends the agent

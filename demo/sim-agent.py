@@ -7,10 +7,10 @@ prints the same AX-STEP progress markers as agent-run.sh, plus AX-SAY lines
 narrating what it does in plain sentences. AGENT_ROLE (coder, tester, docs)
 flavours what it says. Each run is seeded by TASK_NAME so it is repeatable.
 
-Besides the human review, each role shows another kind of idle wait, announced
-with `AX-STEP: wait ...` so the platform can suspend it meanwhile: a test
-writer waits for a CI run, a docs writer waits for a coder's change, and some
-coders are told by the model API to back off (rate limit).
+Besides the human review, some agents show another kind of idle wait,
+announced with `AX-STEP: wait ...` so the platform can suspend it meanwhile: a
+docs writer waits for a coder's change, and some coders are told by the model
+API to back off (rate limit).
 """
 import hashlib
 import os
@@ -108,9 +108,6 @@ if role == "docs":
     say("The docs match the code.")
 else:
     say(f"All {rnd.randint(8, 24)} tests passed.")
-if role == "tester":
-    wait_for("ci", str(rnd.randint(40, 55)), "Started the full test suite on CI. It takes a while, so I'll wait for CI to report back.")
-    say("CI finished: all checks passed. Picking up where I left off.")
 
 # A simulated AI review, standing in for the read-only Claude review pass.
 step("ai-review")

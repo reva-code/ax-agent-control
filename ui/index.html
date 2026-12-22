@@ -52,6 +52,29 @@ main{padding:22px 28px 10px;display:flex;flex-direction:column;gap:18px;max-widt
 .legend{display:flex;gap:22px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
 .legend b{color:var(--text)}
 
+/* Agent Factory actors (AX mode) */
+.af-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.af-head h2{margin:0}
+.af-head .sub{font-size:12px;color:var(--muted)}
+.af-head a{margin-left:auto;font-size:12px;color:var(--accent);text-decoration:none;font-weight:600}
+.af-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-top:10px}
+.af-card{border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--panel);display:flex;flex-direction:column;gap:4px;min-width:0}
+.af-card.super{border-color:var(--accent)}
+.af-card .top{display:flex;align-items:center;gap:8px}
+.af-card .name{font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.af-card .role{font-size:10px;font-weight:700;letter-spacing:.04em;color:var(--accent);border:1px solid var(--accent);border-radius:4px;padding:0 4px;white-space:nowrap;flex-shrink:0}
+.af-card .desc{font-size:12px;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.af-card .doing{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.af-card .where{font-size:11px;color:var(--muted)}
+.af-state{margin-left:auto;flex-shrink:0;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;white-space:nowrap;background:var(--panel2);color:var(--muted)}
+.af-state.RUNNING{background:var(--run-bg);color:var(--run)}
+.af-state.SUSPENDED{background:var(--susp-bg);color:var(--susp)}
+.af-state.PAUSED{background:var(--pause-bg);color:var(--pause)}
+.af-state.CRASHED{background:var(--err-bg);color:var(--err)}
+.af-state.working::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:5px;animation:afpulse 1.2s infinite}
+@keyframes afpulse{50%{opacity:.25}}
+@media (prefers-reduced-motion: reduce){.af-state.working::before{animation:none}}
+
 .lanes{display:grid;grid-template-columns:repeat(var(--lanes,3),minmax(0,1fr));gap:14px}
 .lane{background:var(--panel2);border:1px solid var(--border);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px}
 .lane-head{display:flex;justify-content:space-between;align-items:baseline;padding:0 2px}
@@ -74,6 +97,7 @@ main{padding:22px 28px 10px;display:flex;flex-direction:column;gap:18px;max-widt
 .tray{border:1.5px dashed var(--border);border-radius:12px;padding:10px 12px;background:var(--panel2)}
 .tray-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 .tray-head span{font-size:12px;color:var(--muted)}
+.tray-head .tray-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 #tray-slot{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;min-height:36px}
 #tray-slot:empty::before{content:"No suspended agents";font-size:12px;color:var(--muted);opacity:.75;padding:6px 2px}
 
@@ -107,8 +131,9 @@ main{padding:22px 28px 10px;display:flex;flex-direction:column;gap:18px;max-widt
 .meta{font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:8px}
 .snap{font-size:12px;color:var(--muted)}
 .actions,.resume-on{display:flex;gap:6px;flex-wrap:wrap}
+.actions .act-note{font-size:11px;color:var(--muted);align-self:center}
 
-.bottom{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:14px}
+.bottom{display:grid;grid-template-columns:1fr;gap:14px}
 .panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px 16px;min-width:0}
 .panel h2{font-size:14px;margin:0 0 10px;font-weight:650}
 .panel h3{font-size:12px;margin:14px 0 6px;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
@@ -178,6 +203,9 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:6px 16px 22px
 .bar i{display:block;height:100%;background:var(--accent);transition:width .6s}
 .density{font-size:13px;margin:10px 0 0;line-height:1.5}
 .density b{font-size:15px}
+.kind.af{color:var(--accent);border-color:var(--accent)}
+.card.af .af-doing{font-size:12.5px}
+.card.af .af-desc{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .kind{flex:none;font-size:9.5px;font-weight:700;letter-spacing:.05em;padding:0 6px;border-radius:4px;border:1px solid var(--border);color:var(--muted)}
 .kind.claude{color:var(--accent);border-color:var(--accent)}
 .kind.coder{color:#58a6ff;border-color:#58a6ff}
@@ -231,6 +259,15 @@ body.compact #tray-slot,body.compact #done-slot{grid-template-columns:repeat(aut
     <div class="kpi"><div class="v" id="k-done">0</div><div class="l">tasks completed</div></div>
   </section>
 
+  <section class="panel" id="af-panel" hidden>
+    <div class="af-head">
+      <h2>Agent Factory agents</h2>
+      <span class="sub" id="af-sub"></span>
+      <a id="af-link" target="_blank" rel="noreferrer">Open Agent Factory ↗</a>
+    </div>
+    <div class="af-grid" id="af-actors"></div>
+  </section>
+
   <section class="ops">
     <div class="panel" id="batch-panel">
       <h2>1 · Choose tasks</h2>
@@ -245,6 +282,7 @@ body.compact #tray-slot,body.compact #done-slot{grid-template-columns:repeat(aut
       <div class="row">
         <label><input id="s-push" type="checkbox"> Push approved changes to GitHub (one branch per task)</label>
         <label><input id="b-simulate" type="checkbox"> Simulate (free, no Claude calls)</label>
+        <label title="goose (the open-source agent, github.com/aaif-goose/goose) does the work instead of Claude Code, using the same Claude model through goose's claude-acp provider"><input id="b-goose" type="checkbox"> Run with goose</label>
         <label title="How long an agent that is waiting for review stays visibly in its pod before it is suspended to storage. 0 suspends it at once.">Demo pace: suspend waiting agents after <input id="s-park" type="number" min="0" max="120" step="5" style="width:56px"> s</label>
       </div>
       <div class="row">
@@ -252,7 +290,7 @@ body.compact #tray-slot,body.compact #done-slot{grid-template-columns:repeat(aut
         <button id="b-approve" class="primary">Approve all waiting</button>
         <button id="b-clear" class="ghost">Clear finished</button>
       </div>
-      <p class="hint"><span class="admission"><b>One agent per task.</b> Each is a Claude Code session on its own copy of the repo, sized by role (coder / test writer 1 GiB · docs writer 768 MiB). Substrate starts agents only where they fit; the rest wait. Each agent shows its diff, gets a read-only AI review, then waits for yours, suspended to storage with no CPU or RAM. Approve it and it finishes (and pushes its branch if enabled). Other long waits are handled the same way: test writers wait for CI, docs writers wait for a coder's change, and coders told to back off by the model API sleep through it; each wakes on its own when that happens. Results appear at the bottom of the page.</span></p>
+      <p class="hint"><span class="admission"><b>One agent per task.</b> Each is a Claude Code session on its own copy of the repo, sized by role (coder / test writer 1 GiB · docs writer 768 MiB). Substrate starts agents only where they fit; the rest wait. Each agent shows its diff, gets a read-only AI review, then waits for yours, suspended to storage with no CPU or RAM. Approve it and it finishes (and pushes its branch if enabled). Other long waits are handled the same way: docs writers wait for a coder's change, and coders told to back off by the model API sleep through it; each wakes on its own when that happens. Results appear at the bottom of the page.</span></p>
     </div>
     <div class="panel">
       <h2>Utilization</h2>
@@ -274,12 +312,11 @@ body.compact #tray-slot,body.compact #done-slot{grid-template-columns:repeat(aut
   </section>
 
   <section class="tray">
-    <div class="tray-head"><b>Finished</b><span>sandbox deleted, slot freed for the next agent</span></div>
+    <div class="tray-head"><b>Finished</b><span class="tray-right">sandbox deleted, slot freed for the next agent <button id="b-dismiss-done" class="ghost" hidden>Dismiss all</button></span></div>
     <div id="done-slot"></div>
   </section>
 
   <section class="bottom">
-    <div class="panel" id="detail"></div>
     <div class="panel"><h2>Activity</h2><ul id="events"></ul></div>
   </section>
   <section class="panel" id="results-panel">
@@ -337,9 +374,10 @@ class LiveBackend {
     return body.name;
   }
   async action(name, act, node) {
-    await fetch(`/api/agents/${encodeURIComponent(name)}/${act}`, {
+    const r = await fetch(`/api/agents/${encodeURIComponent(name)}/${act}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ node }),
     });
+    if (!r.ok) delete optimistic[name];  // refused (e.g. busy): don't leave the button's label stuck
   }
 }
 
@@ -396,6 +434,19 @@ class MockBackend {
     if (!a || a.pending) return;
     const set = state => Object.assign(a, { state, pending: null, _since: Date.now() });
     if (act === 'dismiss') { this.agents = this.agents.filter(x => x !== a); this.ev(name, 'dismissed · sandbox deleted'); return; }
+    if (act === 'safe-pause' || act === 'safe-suspend') {
+      // Simulated: Claude finishes its current reply a few seconds later, then the agent is frozen there.
+      const then = act.slice(5);
+      a.safe = { action: then, since: Date.now() / 1000 };
+      this.ev(name, `${then} requested · waiting for a safe point between model calls`, 'shift');
+      this.later(rand(2000, 5000), () => {
+        if (a.state !== 'RUNNING' || a.done) { a.safe = null; return; }
+        a.safe = null;
+        this.ev(name, `safe point reached (reply complete, before its next tool) · ${then}`, 'shift');
+        this.action(name, then);
+      });
+      return;
+    }
     a.pending = act;
     if (act === 'pause') {
       this.later(rand(500, 800), () => {
@@ -504,15 +555,20 @@ function makeCard(a) {
     <div class="actions">
       <button data-act="pause">Pause</button>
       <button data-act="suspend">Suspend</button>
+      <button data-act="safe-pause" title="Pauses at the next point with no model call open: once Claude's current reply is complete, before its next tool">Pause when safe</button>
+      <button data-act="safe-suspend" title="Suspends at the next point with no model call open: once Claude's current reply is complete, before its next tool">Suspend when safe</button>
       <button data-act="approve" class="primary">Approve</button>
       <button data-act="resume" class="primary">Resume</button>
       <span class="resume-on"></span>
       <button data-act="dismiss" class="ghost">Dismiss</button>
+      <span class="act-note"></span>
     </div>`;
   el.querySelector('.name').textContent = a.name;
   const kind = el.querySelector('.kind');
   const ROLE_LABEL = { coder: 'CODER', tester: 'TESTS', docs: 'DOCS', sim: 'SIM' };
-  kind.textContent = a.kind === 'sim' && a.role !== 'sim' ? `${ROLE_LABEL[a.role]} · SIM` : (ROLE_LABEL[a.role] || (a.kind === 'sim' ? 'SIM' : 'CLAUDE'));
+  kind.textContent = a.kind === 'sim' && a.role !== 'sim' ? `${ROLE_LABEL[a.role]} · SIM`
+    : a.kind === 'goose' ? `${ROLE_LABEL[a.role] || 'CODER'} · GOOSE`
+    : (ROLE_LABEL[a.role] || (a.kind === 'sim' ? 'SIM' : 'CLAUDE'));
   if (a.role && a.role !== 'sim') kind.classList.add(a.role);
   el.addEventListener('click', e => {
     const btn = e.target.closest('button');
@@ -530,7 +586,7 @@ function makeCard(a) {
 }
 
 const fmt = ms => { const s = Math.floor((ms || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-const PENDING_LABEL = { pause: 'PAUSING', suspend: 'SUSPENDING', resume: 'RESUMING', dismiss: 'REMOVING', start: 'STARTING', archive: 'CLEANING UP', approve: 'APPROVED', wake: 'WAKING' };
+const PENDING_LABEL = { pause: 'PAUSING', suspend: 'SUSPENDING', 'safe-pause': 'PAUSE WHEN SAFE', 'safe-suspend': 'SUSPEND WHEN SAFE', resume: 'RESUMING', dismiss: 'REMOVING', start: 'STARTING', archive: 'CLEANING UP', approve: 'APPROVED', wake: 'WAKING' };
 
 // What a sleeping agent is waiting for, or null if it is not waiting on anything.
 const WAIT_BADGE = { ci: 'WAITING FOR CI', ratelimit: 'RATE-LIMITED', agent: 'WAITING FOR AGENT' };
@@ -542,7 +598,7 @@ function waitKind(a) {
 const asleepWaiting = a => waitKind(a) && a.state !== 'RUNNING';
 
 function view(a) {
-  const pending = a.pending || optimistic[a.name] || null;
+  const pending = a.pending || (a.safe && `safe-${a.safe.action}`) || optimistic[a.name] || null;
   let label = a.state || 'STARTING', tone = 'run';
   if (pending) label = PENDING_LABEL[pending];
   else if (a.phase === 'starting') label = 'STARTING';
@@ -565,7 +621,6 @@ function updateCard(a) {
   const el = cards[a.name];
   const v = view(a);
   el.dataset.tone = v.tone;
-  el.classList.toggle('selected', a.name === selected);
   const badge = el.querySelector('.badge');
   badge.textContent = v.label;
   badge.dataset.tone = v.tone;
@@ -599,7 +654,8 @@ function updateCard(a) {
   else if (asleepWaiting(a)) label.textContent = `asleep · ${a.waitFor.label} ${fmt(Date.now() - a.waitFor.since * 1000)}`;
   else label.textContent = `step ${Math.min(a.step + 1, a.steps.length)}/${a.steps.length}: ${a.steps[Math.min(a.step, a.steps.length - 1)]}`;
   const act = el.querySelector('.activity');
-  act.textContent = working && a.activity !== a.steps[a.step] ? (a.activity || '') : '';
+  act.textContent = a.safe ? `${a.safe.action} requested ${fmt(Date.now() - a.safe.since * 1000)} ago · waiting for Claude to finish its current reply (no call is cut)`
+    : working && a.activity !== a.steps[a.step] ? (a.activity || '') : '';
   act.hidden = !act.textContent;
 
   el.querySelector('.where').textContent = a.worker ? `${a.worker.pod.slice(-5)} · ${a.worker.node}`
@@ -633,10 +689,20 @@ function updateCard(a) {
     }
   }
   resumeOn.querySelectorAll('button').forEach(b => { b.disabled = busy; });
+  // A Claude agent may be mid model call: freezing it then cuts the call and wastes it, so it gets
+  // "when safe" buttons that wait for a point with no call open. Simulated agents make no calls.
+  const claude = a.kind !== 'sim';
+  const canPause = working && a.state === 'RUNNING' && a.phase !== 'archived' && !a.reviewing;
+  const canSuspend = working && (a.state === 'RUNNING' || a.state === 'PAUSED') && !(a.reviewing && !a.approved);
+  // Diff ready, still in its pod until it is parked: it can be approved, paused or suspended now.
+  // Claude has finished by then, so no model call is open even for a Claude agent.
+  const inReview = working && a.reviewing && !a.approved && a.state === 'RUNNING';
   const show = {
-    approve: a.reviewing && !a.approved && !finished && a.state !== 'RUNNING',
-    pause: working && a.state === 'RUNNING' && a.phase !== 'archived' && !a.reviewing,
-    suspend: working && (a.state === 'RUNNING' || a.state === 'PAUSED') && !(a.reviewing && !a.approved),
+    approve: a.reviewing && !a.approved && !finished,
+    pause: (canPause || inReview) && !claude,
+    suspend: (canSuspend && (!claude || a.state === 'PAUSED')) || inReview,
+    'safe-pause': canPause && claude && !a.safe,
+    'safe-suspend': canSuspend && claude && a.state === 'RUNNING' && !a.safe,
     resume: a.phase === 'live' && !a.reviewing && (a.state === 'PAUSED' || (a.state === 'SUSPENDED' && !pickNode && (a.hold || !a.batch))),
     dismiss: a.phase !== 'deleting',
   };
@@ -644,6 +710,13 @@ function updateCard(a) {
   dismiss.textContent = finished ? 'Dismiss' : 'Stop';
   dismiss.classList.toggle('ghost-done', finished);
   el.querySelectorAll('.actions > button').forEach(b => { b.hidden = !show[b.dataset.act]; b.disabled = busy; });
+  // Nothing to pause or suspend: say why instead of leaving only Stop.
+  const note = el.querySelector('.act-note');
+  note.textContent = a.done || a.failed || a.pending || a.safe ? ''
+    : a.phase === 'queued' ? 'in storage · starts on its own when a slot is free'
+    : a.reviewing && !a.approved && a.state === 'SUSPENDED' ? 'asleep in storage · Approve wakes it to finish'
+    : asleepWaiting(a) ? 'asleep in storage · wakes on its own when the wait is over'
+    : a.state === 'SUSPENDED' && a.approved ? 'approved · wakes on its own to finish' : '';
 }
 
 // FLIP: animate a card from its old spot to its new parent.
@@ -668,69 +741,6 @@ function place(a, animate) {
   if (box) { box.classList.add('flash'); setTimeout(() => box.classList.remove('flash'), 1400); }
 }
 
-function renderDetail() {
-  const a = selected && current.agents.find(x => x.name === selected);
-  const d = $('detail');
-  if (!a) {
-    d.innerHTML = `<h2>Agent details</h2><p class="empty">Assign a task to a node to start an agent. Select an agent to see its live transcript and every machine it has run on.</p>`;
-    d.dataset.agent = '';
-    return;
-  }
-  const hops = a.history.map((h, i) => {
-    let arrow = '';
-    if (i > 0) {
-      const prev = a.history[i - 1];
-      const note = h.node !== prev.node ? '<span class="shift">moved node ↗</span>'
-        : h.pod !== prev.pod ? '<span class="shift">moved pod ↗</span>' : 'same worker';
-      arrow = `<div class="arrow">${h.via} → resume<br>${note}</div>`;
-    }
-    const cur = i === a.history.length - 1 && a.worker ? ' current' : '';
-    return `${arrow}<div class="hop${cur}"><div class="n"></div><div class="mono"></div></div>`;
-  }).join('');
-  const tail = !a.worker && a.phase === 'live' && /SUSPEND/.test(a.state)
-    ? `<div class="arrow">suspend</div><div class="hop"><div class="n">snapshot storage</div><div class="mono">no worker</div></div>` : '';
-  const steps = a.steps.map((label, i) => {
-    const cls = a.done || i < a.step ? 'done' : i === a.step && a.phase === 'live' && !a.failed ? 'active' : '';
-    return `<li class="${cls}">${cls === 'done' ? '✓' : cls === 'active' ? '▸' : '·'} ${label}</li>`;
-  }).join('');
-  d.dataset.agent = a.name;
-  const scroller = d.querySelector('.transcript');
-  const atBottom = !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 20;
-  const prevTop = scroller ? scroller.scrollTop : 0;
-  d.innerHTML = `
-    <h2><span class="mono"></span> · ${a.branch ? '<span class="mono br"></span>' : ''}</h2>
-    <p class="prompt"></p>
-    <div class="detail-actions"></div>
-    <h3>Where it has run</h3>
-    <div class="history">${hops || '<span class="empty">not scheduled yet</span>'}${tail}</div>
-    <h3>Steps</h3>
-    <ul class="steplist">${steps}</ul>
-    <h3>Live transcript</h3>
-    <pre class="transcript mono"></pre>`;
-  d.querySelector('h2 .mono').textContent = a.name;
-  if (a.branch) d.querySelector('.br').textContent = a.branch;
-  d.querySelector('.prompt').textContent = a.verdict ? `${a.prompt}\n\nAI review: ${a.verdict}` : a.prompt;
-  d.querySelector('.prompt').style.whiteSpace = 'pre-wrap';
-  // The card's own buttons, so they stay reachable when cards are compact tiles.
-  const box = d.querySelector('.detail-actions');
-  cards[a.name]?.querySelectorAll('.actions button').forEach(b => {
-    if (b.hidden) return;
-    const c = b.cloneNode(true);
-    c.onclick = () => b.click();
-    box.appendChild(c);
-  });
-  d.querySelectorAll('.hop').forEach((el, i) => {
-    const h = a.history[i];
-    if (!h) return;
-    el.querySelector('.n').textContent = h.node;
-    el.querySelector('.mono').textContent = h.pod;
-  });
-  const t = d.querySelector('.transcript');
-  t.textContent = a.transcript.length ? a.transcript.join('\n')
-    : a.phase === 'starting' ? 'Waiting for the sandbox to start…' : 'No output yet.';
-  t.scrollTop = atBottom ? t.scrollHeight : prevTop;
-}
-
 function renderChips() {
   const chips = $('chips');
   const workers = current.nodes.reduce((n, x) => n + x.workers.length, 0);
@@ -753,28 +763,35 @@ function renderChips() {
 
 function renderStats() {
   const list = current.agents;
+  const afActors = afBoardActors();
   document.querySelectorAll('.lane').forEach(lane => {
-    const n = list.filter(a => a.worker?.node === lane.dataset.node).length;
+    const n = list.filter(a => a.worker?.node === lane.dataset.node).length
+      + afActors.filter(a => afPlace(a) === 'pod' && a.node === lane.dataset.node).length;
     lane.querySelector('[data-count]').textContent = `${n} agent${n === 1 ? '' : 's'}`;
   });
   const fin = a => a.done || a.failed || a.phase === 'failed' || a.phase === 'archived';
   const byRole = r => list.filter(a => a.role === r).length;
-  $('k-total').textContent = list.length;
+  $('k-total').textContent = list.length + afActors.length;
   const parts = [['coder', 'coders'], ['tester', 'test writers'], ['docs', 'docs writers'], ['sim', 'simulated']]
     .map(([r, label]) => [byRole(r), label]).filter(([k]) => k).map(([k, label]) => `${k} ${label}`);
+  if (afActors.length) parts.push(`${afActors.length} Agent Factory`);
   $('k-total-l').textContent = `agents${parts.length ? ' · ' + parts.join(' · ') : ''}`;
-  const awakeNow = list.filter(a => !fin(a) && a.state === 'RUNNING' && a.worker).length;
+  const afAwake = afActors.filter(a => afStatus(a).working).length;
+  const awakeNow = list.filter(a => !fin(a) && a.state === 'RUNNING' && a.worker).length + afAwake;
   const max = current.settings?.maxRunning;
   $('k-awake').textContent = max ? `${awakeNow} / ${max}` : awakeNow;
   renderBooked();
   const queued = list.filter(a => !fin(a) && a.phase === 'queued').length;
-  $('k-awake-l').textContent = `working now${queued ? ` · ${queued} queued` : ''}`;
+  $('k-awake-l').textContent = `working now${queued ? ` · ${queued} queued` : ''}${afAwake ? ` · ${afAwake} Agent Factory` : ''}`;
   const asleep = list.filter(a => !fin(a) && asleepWaiting(a));
-  $('k-waiting').textContent = asleep.length;
+  const afAsleep = afActors.filter(a => afPlace(a) === 'storage').length;
+  $('k-waiting').textContent = asleep.length + afAsleep;
   const WAIT_WORD = { review: 'for review', ci: 'for CI', ratelimit: 'on a rate limit', agent: 'for another agent' };
   const byWait = Object.keys(WAIT_WORD).map(k => [asleep.filter(a => waitKind(a) === k).length, WAIT_WORD[k]]).filter(([n]) => n);
+  if (afAsleep) byWait.push([afAsleep, 'Agent Factory queued or idle']);
   $('k-waiting-l').textContent = `waiting${byWait.length ? ' · ' + byWait.map(([n, w]) => `${n} ${w}`).join(' · ') : ''} · in storage, no CPU or RAM`;
   $('k-done').textContent = list.filter(a => a.done).length;
+  $('b-dismiss-done').hidden = !list.some(a => a.phase === 'archived' || a.done || a.failed);
   renderUsage(list);
 }
 
@@ -875,7 +892,8 @@ function renderUsage(list) {
     row.className = 'nodebar';
     row.innerHTML = `<div class="top"><b></b><span></span></div><div class="bar"><i></i></div>`;
     row.querySelector('b').textContent = n.name;
-    row.querySelector('span').textContent = `${v.agents} awake · RAM ${mb(v.memMi)} · CPU ${(v.cpuM / 1000).toFixed(2)} cores`;
+    const afHere = afBoardActors().filter(a => afPlace(a) === 'pod' && a.node === n.name).length;
+    row.querySelector('span').textContent = `${v.agents + afHere} awake${afHere ? ` (${afHere} Agent Factory)` : ''} · RAM ${mb(v.memMi)} · CPU ${(v.cpuM / 1000).toFixed(2)} cores`;
     row.querySelector('i').style.width = `${Math.min(100, (v.memMi / scale) * 100)}%`;
     box.appendChild(row);
   }
@@ -896,7 +914,7 @@ function renderUsage(list) {
   const sleeping = list.filter(asleepWaiting).length;
   if (sleeping) {
     d.appendChild(document.createElement('br'));
-    add(`${sleeping} agents waiting (for review, CI, a rate limit or another agent) hold `);
+    add(`${sleeping} agents waiting (for review, a rate limit or another agent) hold `);
     add('0 MB', true);
     add(`. Kept running, they would hold ≈ ${mb(sleeping * u.perAgentMemMi)}.`);
   }
@@ -938,12 +956,132 @@ function render() {
   document.body.classList.toggle('compact', current.agents.length > 8);
   if (selected && !names.has(selected)) selected = null;
   if (!selected && current.agents.length) selected = current.agents[current.agents.length - 1].name;
-  renderDetail();
   renderChips();
   renderStats();
   renderEvents();
   syncSettings();
   renderResults();
+}
+
+// Agent Factory (AX mode): its Super Agent and agents, one long-lived actor each, suspended when idle.
+const AF_STATE_LABEL = { RUNNING: 'running', SUSPENDED: 'suspended · in storage', PAUSED: 'paused', CREATING: 'starting',
+                         RESUMING: 'waking', SUSPENDING: 'suspending', CRASHED: 'crashed' };
+function renderAgentFactory() {
+  let af = current.agentFactory;
+  const panel = $('af-panel');
+  // Shown only while an Agent Factory agent is awake; when nothing is running it is hidden.
+  const awake = afBoardActors().filter(a => !/^(SUSPENDED|QUEUED)$/.test(a.state));
+  panel.hidden = !awake.length;
+  if (!awake.length) return;
+  af = { ...af, actors: awake };
+  const working = af.actors.filter(a => afStatus(a).working).length;
+  const idle = af.actors.length - working;
+  $('af-sub').textContent = `${af.actors.length} awake · ${working} working · ${idle} idle (going back to sleep)`
+    + (af.axMode ? '' : ' · AX mode is off in the Agent Factory');
+  const link = $('af-link');
+  link.hidden = !af.appUrl;
+  if (af.appUrl) link.href = af.appUrl;
+  const box = $('af-actors');
+  box.innerHTML = '';
+  if (!af.actors.length) {
+    box.innerHTML = '<p class="empty">No agent actors yet. They are created the first time the Agent Factory gives an agent work.</p>';
+    return;
+  }
+  const order = a => (a.role === 'super_agent' ? 0 : 1);
+  for (const a of [...af.actors].sort((x, y) => order(x) - order(y) || (y.activity ? 1 : 0) - (x.activity ? 1 : 0))) {
+    const card = document.createElement('div');
+    card.className = 'af-card' + (a.role === 'super_agent' ? ' super' : '');
+    card.innerHTML = '<div class="name"></div><div class="top"><span class="role"></span><span class="af-state"></span></div>'
+      + '<div class="desc"></div><div class="doing"></div><div class="where mono"></div>';
+    card.querySelector('.name').textContent = a.label;
+    const role = card.querySelector('.role');
+    role.textContent = a.role === 'super_agent' ? 'SUPER AGENT' : (a.created_by === 'super_agent' ? 'AUTO' : 'AGENT');
+    const status = afStatus(a);
+    const st = card.querySelector('.af-state');
+    st.textContent = status.label.toLowerCase();
+    st.className = 'af-state ' + (a.state || '') + (status.working ? ' working' : '');
+    card.querySelector('.desc').textContent = a.description || '';
+    const doing = card.querySelector('.doing');
+    doing.textContent = status.doing;
+    if (status.working) doing.title = `${a.activity.task_id || ''} ${a.activity.step_id || ''}`.trim();
+    else doing.style.color = 'var(--muted)';
+    card.querySelector('.where').textContent = [a.actor, a.node].filter(Boolean).join(' · ');
+    box.appendChild(card);
+  }
+}
+
+// Agent Factory actors on the node/pod board: in their pod while awake, in snapshot storage while
+// suspended. They have no buttons: the Agent Factory wakes and suspends them itself.
+const afCards = {};
+function afStatus(a) {
+  if (a.queued && !a.activity) {
+    const after = (a.queued.waiting_for || []).join(', ');
+    return { label: 'QUEUED', tone: 'susp', doing: after ? `queued · runs after ${after} · no CPU or RAM until then` : 'queued · starts when its turn comes' };
+  }
+  if (/^(SUSPENDED|SUSPENDING)$/.test(a.state) && a.activity) return { label: 'WAKING', tone: 'resume', doing: 'waking up for a job…' };
+  if (/^(SUSPENDED|SUSPENDING)$/.test(a.state)) return { label: 'SUSPENDED', tone: 'susp', doing: 'idle · no CPU or RAM · woken automatically on its next job' };
+  if (a.state === 'RESUMING' || a.state === 'CREATING') return { label: 'WAKING', tone: 'resume', doing: 'waking up for a job…' };
+  if (a.state === 'PAUSED') return { label: 'PAUSED', tone: 'pause', doing: 'paused' };
+  if (a.activity) {
+    const what = a.activity.what === 'step' ? (a.activity.instruction || 'working on a step') : `Super Agent: ${a.activity.what}`;
+    return { label: 'WORKING', tone: 'run', doing: `▶ ${what}`, working: true };
+  }
+  return { label: 'AWAKE · IDLE', tone: 'resume', doing: 'job done · going back to sleep (suspended within a few seconds)' };
+}
+// Agent Factory agents are shown while they take part in a task (working, waking, or queued for a
+// later step of its plan) and, once suspended, in snapshot storage for AF_RECENT_S after they last
+// worked. While this board runs its own agents, idle ones are hidden. Opening the page with ?af
+// (http://localhost:8787/?af) shows all of them, e.g. for an Agent Factory demo.
+const SHOW_AF = new URLSearchParams(location.search).has('af');
+const AF_RECENT_S = 15 * 60;
+const afRecent = a => !(current.agents || []).length && a.last_used && Date.now() / 1000 - a.last_used < AF_RECENT_S;
+const afActive = a => Boolean(a.activity || a.queued || afRecent(a)) || /^(RUNNING|RESUMING|CREATING|PAUSED)$/.test(a.state);
+function afBoardActors() {
+  const af = current.agentFactory;
+  // Awake ones in their pod; suspended and queued ones in snapshot storage.
+  return af && af.available && af.actors ? af.actors.filter(a => a.state && (SHOW_AF || afActive(a))) : [];
+}
+function afPlace(a) {
+  if (/^(SUSPENDED|SUSPENDING)$/.test(a.state)) return 'storage';
+  if (a.pod && slots[a.pod]) return 'pod';
+  return a.state === 'RUNNING' || a.state === 'RESUMING' || a.state === 'PAUSED' ? 'lane' : 'storage';
+}
+function renderAfBoard() {
+  const actors = afBoardActors();
+  const names = new Set(actors.map(a => a.actor));
+  for (const n in afCards) if (!names.has(n)) { afCards[n].remove(); delete afCards[n]; }
+  for (const a of actors) {
+    let el = afCards[a.actor];
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'card af';
+      el.innerHTML = `
+        <div class="card-top"><span class="badge"></span><span class="kind af">AGENT FACTORY</span><span class="name"></span></div>
+        <div class="body"><div class="af-desc"></div><div class="af-doing"></div></div>
+        <div class="meta"><span class="where mono"></span><span class="time"></span></div>`;
+      if (current.agentFactory.appUrl) {
+        el.title = 'Managed by the Agent Factory: woken for each job, suspended after 30 s idle. Click to open it.';
+        el.addEventListener('click', () => window.open(current.agentFactory.appUrl, '_blank', 'noopener'));
+      }
+      afCards[a.actor] = el;
+    }
+    const place = afPlace(a);
+    const { label, tone, doing: doingText, working } = afStatus(a);
+    el.dataset.tone = tone;
+    const badge = el.querySelector('.badge');
+    badge.textContent = label;
+    badge.dataset.tone = tone;
+    el.querySelector('.name').textContent = a.role === 'super_agent' ? 'Super Agent' : a.label;
+    el.querySelector('.af-desc').textContent = a.description || '';
+    const doing = el.querySelector('.af-doing');
+    doing.textContent = doingText;
+    doing.style.color = working ? '' : 'var(--muted)';
+    el.querySelector('.where').textContent = place === 'storage' ? `${a.actor} · ${a.state === 'QUEUED' ? 'not started yet' : 'in storage'}` : [a.actor, a.pod && a.pod.slice(-5), a.node].filter(Boolean).join(' · ');
+    el.querySelector('.time').textContent = '';
+    const target = place === 'pod' ? slots[a.pod] : place === 'lane' ? (laneSlots[a.node] || $('tray-slot')) : $('tray-slot');
+    if (el.parentElement !== target) target.appendChild(el);
+  }
+  renderStats();
 }
 
 async function refresh() {
@@ -953,7 +1091,7 @@ async function refresh() {
     // Optimistic button state lasts until the backend reports the action or the state changes.
     for (const a of s.agents) {
       const prev = current.agents.find(x => x.name === a.name);
-      if (optimistic[a.name] && (a.pending || (prev && prev.state !== a.state))) delete optimistic[a.name];
+      if (optimistic[a.name] && (a.pending || a.safe || (prev && prev.state !== a.state))) delete optimistic[a.name];
     }
     if (current.uiVersion && s.uiVersion && s.uiVersion !== current.uiVersion) location.reload();
     current = s;
@@ -961,6 +1099,8 @@ async function refresh() {
     fetchError = e.message;
   }
   render();
+  renderAgentFactory();
+  renderAfBoard();
 }
 
 const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
@@ -1031,16 +1171,19 @@ $('b-run').onclick = async () => {
     const docs = tasks.filter(t => t.role === 'docs').length;
     const cost = (tasks.length - docs) * 0.12 + docs * 0.04 + tasks.length * 0.02;
     const pushNote = push ? ' Approved changes will be pushed to GitHub, one branch per task.' : ' Changes stay inside the sandboxes (push is off).';
-    if (!confirm(`Run ${tasks.length} Claude agents? Roughly $${cost.toFixed(2)} of Claude API usage, including the AI reviews.${pushNote}`)) return;
+    const who = $('b-goose').checked ? 'goose agents (Claude as the model)' : 'Claude agents';
+    if (!confirm(`Run ${tasks.length} ${who}? Roughly $${cost.toFixed(2)} of Claude API usage, including the AI reviews.${pushNote}`)) return;
   }
   $('b-run').disabled = true;
   try {
-    const r = await post('/api/batch', simulate ? { tasks, simulate } : { tasks, simulate, push });
+    const agent = $('b-goose').checked ? 'goose' : 'claude';
+    const r = await post('/api/batch', simulate ? { tasks, simulate } : { tasks, simulate, push, agent });
     if (!r.ok) alert((await r.json().catch(() => ({}))).error || 'Could not start the agents.');
     else $('lanes').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } finally { $('b-run').disabled = false; refresh(); }
 };
 $('b-clear').onclick = () => post('/api/clear').then(refresh);
+$('b-dismiss-done').onclick = () => post('/api/clear').then(refresh);
 $('b-approve').onclick = () => post('/api/approve-all').then(refresh);
 $('s-push').onchange = () => post('/api/settings', { push: $('s-push').checked }).then(refresh);
 $('s-park').onchange = () => post('/api/settings', { parkDelay: Math.max(0, Math.min(120, +$('s-park').value || 0)) }).then(refresh);
